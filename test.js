@@ -20,6 +20,7 @@ const callTracker = () => {
 describe('Express Mongo Sanitize', function () {
   describe('Remove Data', function () {
     const app = express();
+    app.set('query parser', 'extended');
     app.use(bodyParser.urlencoded({ extended: true }));
     app.use(bodyParser.json());
     app.use(sanitize());
@@ -244,6 +245,7 @@ describe('Express Mongo Sanitize', function () {
 
   describe('Preserve Data', function () {
     const app = express();
+    app.set('query parser', 'extended');
     app.use(bodyParser.urlencoded({ extended: true }));
     app.use(bodyParser.json());
     app.use(
@@ -1009,6 +1011,7 @@ describe('Express Mongo Sanitize', function () {
 describe('Express Mongo Sanitize, Dots included', function () {
   describe('Remove Data, Dots included', function () {
     const app = express();
+    app.set('query parser', 'extended');
     app.use(bodyParser.urlencoded({ extended: true }));
     app.use(bodyParser.json());
     app.use(sanitize({ allowDots: true }));
@@ -1255,6 +1258,7 @@ describe('Express Mongo Sanitize, Dots included', function () {
 
   describe('Preserve Data, dots included', function () {
     const app = express();
+    app.set('query parser', 'extended');
     app.use(bodyParser.urlencoded({ extended: true }));
     app.use(bodyParser.json());
     app.use(
@@ -1810,6 +1814,122 @@ describe('Express Mongo Sanitize, Dots included', function () {
         },
       };
       expect(sanitize.has(input, true)).to.be.false;
+    });
+  });
+});
+
+// #################################################
+
+describe('Express 5 compatibility', function () {
+  describe('req.query is a read-only getter', function () {
+    const app = express();
+    app.set('query parser', 'extended');
+    app.use(bodyParser.urlencoded({ extended: true }));
+    app.use(bodyParser.json());
+    app.use(sanitize());
+
+    app.get('/query', function (req, res) {
+      res.status(200).json({
+        query: req.query,
+      });
+    });
+
+    it('should sanitize req.query without throwing when query is a read-only getter', function (done) {
+      request(app)
+        .get('/query?q=search&$where=malicious&dotted.data=some_data')
+        .set('Accept', 'application/json')
+        .expect(
+          200,
+          {
+            query: {
+              q: 'search',
+            },
+          },
+          done,
+        );
+    });
+
+    it('should sanitize a nested object in req.query without throwing', function (done) {
+      request(app)
+        .get('/query?username[$gt]=foo&username[dotted.data]=some_data')
+        .set('Accept', 'application/json')
+        .expect(
+          200,
+          {
+            query: {
+              username: {},
+            },
+          },
+          done,
+        );
+    });
+  });
+
+  describe('req.query with replaceWith option', function () {
+    const app = express();
+    app.set('query parser', 'extended');
+    app.use(bodyParser.urlencoded({ extended: true }));
+    app.use(bodyParser.json());
+    app.use(sanitize({ replaceWith: '_' }));
+
+    app.get('/query', function (req, res) {
+      res.status(200).json({
+        query: req.query,
+      });
+    });
+
+    it('should replace prohibited keys in req.query without throwing', function (done) {
+      request(app)
+        .get('/query?q=search&$where=malicious&dotted.data=some_data')
+        .set('Accept', 'application/json')
+        .expect(
+          200,
+          {
+            query: {
+              q: 'search',
+              _where: 'malicious',
+              dotted_data: 'some_data',
+            },
+          },
+          done,
+        );
+    });
+  });
+
+  describe('req.query with onSanitize callback', function () {
+    it('should call onSanitize when req.query has malicious keys', function (done) {
+      const tracker = callTracker();
+      const app = express();
+      app.set('query parser', 'extended');
+      app.use(bodyParser.urlencoded({ extended: true }));
+      app.use(bodyParser.json());
+      app.use(
+        sanitize({
+          onSanitize(arg) {
+            tracker.call(arg);
+          },
+        }),
+      );
+
+      app.get('/query', function (req, res) {
+        res.status(200).json({ query: req.query });
+      });
+
+      request(app)
+        .get('/query?q=search&$where=malicious')
+        .set('Accept', 'application/json')
+        .expect(200)
+        .expect(function (res) {
+          expect(res.body.query).to.deep.equal({ q: 'search' });
+        })
+        .end(function (error) {
+          const callStack = tracker.report();
+          expect(callStack).to.have.lengthOf(1);
+          const calledFirstArgument = callStack[0][0];
+          expect(calledFirstArgument).to.have.property('req');
+          expect(calledFirstArgument).to.have.property('key', 'query');
+          done(error);
+        });
     });
   });
 });

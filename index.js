@@ -107,18 +107,34 @@ function sanitize(target, options = {}) {
 function middleware(options = {}) {
   const hasOnSanitize = typeof options.onSanitize === 'function';
   return function (req, res, next) {
-    ['body', 'params', 'headers', 'query'].forEach(function (key) {
+    ['body', 'params', 'headers'].forEach(function (key) {
       if (req[key]) {
-        const { target, isSanitized } = _sanitize(req[key], options);
-        req[key] = target;
+        const { isSanitized } = _sanitize(req[key], options);
         if (isSanitized && hasOnSanitize) {
-          options.onSanitize({
-            req,
-            key,
-          });
+          options.onSanitize({ req, key });
         }
       }
     });
+
+    // Special handling for req.query (read-only getter in Express 5)
+    if (req.query) {
+      // Get the current computed query object
+      const queryObj = req.query;
+      const { isSanitized } = _sanitize(queryObj, options);
+
+      // Override the getter with a sanitized static value
+      Object.defineProperty(req, 'query', {
+        value: queryObj,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+
+      if (isSanitized && hasOnSanitize) {
+        options.onSanitize({ req, key: 'query' });
+      }
+    }
+
     next();
   };
 }
